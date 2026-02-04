@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <title>WebGL2 - Câmera Estável e FBO</title>
+</head>
+
+<body style="margin: 0; overflow: hidden;">
+
+    <script type="vertex" id="vs">
+        #version 300 es
+        in vec4 position;
+        in vec4 color;
+        in vec2 texCoord;
+        uniform mat4 mvpMatrix;
+        out vec4 vColor;
+        out vec2 vTexCoord;
+        void main() {
+            gl_Position = mvpMatrix * position; 
+            vColor = color;
+            vTexCoord = texCoord;
+        }
+    </script>
+
+    <script type="fragment" id="fs">
+        #version 300 es
+        precision highp float;
+        in vec4 vColor;
+        in vec2 vTexCoord;
+        uniform sampler2D uTexture;
+        uniform bool uUseTexture;
+        uniform bool uIsFBO; 
+        out vec4 fragColor;
+        void main() {
+            if(uUseTexture) {
+                vec2 uv = vTexCoord;
+                if(uIsFBO) {
+                    uv.y = 1.0 - uv.y;
+                }
+                fragColor = texture(uTexture, uv); 
+            } else {
+                fragColor = vColor;
+            }
+        }
+    </script>
+
+    <canvas id="webgl-canvas"></canvas>
+    <img id="textureImg" src="stone01.png" hidden />
+
+    <script type="text/javascript" src="Common/MV.js"></script>
+
+    <script>
+        let canvas = document.getElementById("webgl-canvas");
+        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+        let gl = canvas.getContext("webgl2");
+
+        gl.enable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+        let vsSource = document.getElementById("vs").text.trim();
+        let fsSource = document.getElementById("fs").text.trim();
+        let program = gl.createProgram();
+        function comp(t, s) { let sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; }
+        gl.attachShader(program, comp(gl.VERTEX_SHADER, vsSource));
+        gl.attachShader(program, comp(gl.FRAGMENT_SHADER, fsSource));
+        gl.linkProgram(program); gl.useProgram(program);
+
+        // =================================================================
+        // GEOMETRIA
+        // =================================================================
+        let points = [], colors = [], uvs = [];
+        function pushQuad(a, b, c, d, col, tex) {
+            points.push(a, b, c, a, c, d);
+            colors.push(col, col, col, col, col, col);
+            if (tex) uvs.push(vec2(0, 0), vec2(0, 1), vec2(1, 1), vec2(0, 0), vec2(1, 1), vec2(1, 0));
+            else uvs.push(vec2(0, 0), vec2(0, 0), vec2(0, 0), vec2(0, 0), vec2(0, 0), vec2(0, 0));
+        }
+
+        // Cenário
+        pushQuad(vec4(-10, -1, 10, 1), vec4(-10, -1, -10, 1), vec4(10, -1, -10, 1), vec4(10, -1, 10, 1), vec4(0.4, 0.4, 0.4, 1.0), false);
+        pushQuad(vec4(-10, -1, -10, 1), vec4(-10, 10, -10, 1), vec4(10, 10, -10, 1), vec4(10, -1, -10, 1), vec4(0.8, 0.4, 0.6, 1), false);
+        pushQuad(vec4(10, -1, 10, 1), vec4(10, 10, 10, 1), vec4(-10, 10, 10, 1), vec4(-10, -1, 10, 1), vec4(0.3, 0.4, 0.6, 1), false);
+        pushQuad(vec4(-10, -1, 10, 1), vec4(-10, 10, 10, 1), vec4(-10, 10, -10, 1), vec4(-10, -1, -10, 1), vec4(0.6, 0.6, 0.3, 1), false);
+        pushQuad(vec4(10, -1, -10, 1), vec4(10, 10, -10, 1), vec4(10, 10, 10, 1), vec4(10, -1, 10, 1), vec4(0.6, 0.6, 0.7, 1), false);
+
+        function addCube(x, y, z) {
+            let v = [vec4(-.5, -.5, .5, 1), vec4(-.5, 0.5, .5, 1), vec4(0.5, 0.5, .5, 1), vec4(0.5, -.5, .5, 1), vec4(-.5, -.5, -.5, 1), vec4(-.5, 0.5, -.5, 1), vec4(0.5, 0.5, -.5, 1), vec4(0.5, -.5, -.5, 1)];
+            let faces = [[1, 0, 3, 2], [2, 3, 7, 6], [3, 0, 4, 7], [6, 5, 1, 2], [4, 5, 6, 7], [5, 4, 0, 1]];
+            for (let f of faces) pushQuad(add(v[f[0]], vec4(x, y, z, 0)), add(v[f[1]], vec4(x, y, z, 0)), add(v[f[2]], vec4(x, y, z, 0)), add(v[f[3]], vec4(x, y, z, 0)), vec4(1, 1, 1, 1), true);
+        }
+        addCube(-4, 0, 0); addCube(4, 0, 0);
+
+        pushQuad(vec4(0.01, 1.5, -3, 1), vec4(0.01, -.5, -3, 1), vec4(0.01, -.5, 3, 1), vec4(0.01, 1.5, 3, 1), vec4(1, 1, 1, 1), true);
+        pushQuad(vec4(-0.01, 1.5, 3, 1), vec4(-0.01, -.5, 3, 1), vec4(-0.01, -.5, -3, 1), vec4(-0.01, 1.5, -3, 1), vec4(1, 1, 1, 1), true);
+
+        function b(d, l, s) { let buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, flatten(d), gl.STATIC_DRAW); let loc = gl.getAttribLocation(program, l); gl.vertexAttribPointer(loc, s, gl.FLOAT, false, 0, 0); gl.enableVertexAttribArray(loc); }
+        b(points, "position", 4); b(colors, "color", 4); b(uvs, "texCoord", 2);
+
+        const stoneTex = gl.createTexture();
+        const img = document.getElementById("textureImg");
+        img.onload = () => { gl.bindTexture(gl.TEXTURE_2D, stoneTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D); };
+        if (img.complete) img.onload();
+
+        function createFBO(size) {
+            let tex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            let fb = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+            let rb = gl.createRenderbuffer();
+            gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+            gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, size, size);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+            return { fb: fb, tex: tex };
+        }
+        const fboA = createFBO(1024);
+        const fboB = createFBO(1024);
+
+        // =================================================================
+        // CÂMERA E FÍSICA (ARRUMADO CONTRA FLICKS)
+        // =================================================================
+        let cameraPos = vec3(6, 1, 0), cameraFront = vec3(-1, 0, 0), cameraUp = vec3(0, 1, 0);
+        let yaw = -180.0, pitch = 0.0, keys = {};
+
+        const PLAYER_RADIUS = 0.4;
+        const ROOM_LIMIT = 10.0;
+        const FLOOR_HEIGHT = -1.0;
+        const cubes = [{ x: -4, y: 0, z: 0, size: 0.5 }, { x: 4, y: 0, z: 0, size: 0.5 }];
+
+        function isColliding(x, y, z) {
+            if (Math.abs(x) > ROOM_LIMIT - PLAYER_RADIUS) return true;
+            if (Math.abs(z) > ROOM_LIMIT - PLAYER_RADIUS) return true;
+            if (y < FLOOR_HEIGHT + PLAYER_RADIUS || y > 10.0 - PLAYER_RADIUS) return true;
+            for (let cube of cubes) {
+                let limit = cube.size + PLAYER_RADIUS;
+                if (Math.abs(x - cube.x) < limit && Math.abs(y - cube.y) < limit && Math.abs(z - cube.z) < limit) return true;
+            }
+            if (Math.abs(x) < 0.05 + PLAYER_RADIUS && y > -0.5 - PLAYER_RADIUS && y < 1.5 + PLAYER_RADIUS && Math.abs(z) < 3.0 + PLAYER_RADIUS) return true;
+            return false;
+        }
+
+        canvas.onclick = () => canvas.requestPointerLock();
+        window.onkeydown = (e) => keys[e.key.toLowerCase()] = true;
+        window.onkeyup = (e) => keys[e.key.toLowerCase()] = false;
+
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement === canvas) {
+                // CORREÇÃO: Filtro de sensibilidade e limites para evitar flicks
+                let sensitivity = 0.1;
+
+                // Ignora saltos bruscos que o navegador às vezes envia ao travar o mouse
+                if (Math.abs(e.movementX) > 100 || Math.abs(e.movementY) > 100) return;
+
+                yaw += e.movementX * sensitivity;
+                pitch -= e.movementY * sensitivity;
+
+                // Clamping estrito do Pitch
+                if (pitch > 89.0) pitch = 89.0;
+                if (pitch < -89.0) pitch = -89.0;
+
+                // Mantém Yaw em um range saudável (0-360) para evitar perda de precisão
+                yaw %= 360;
+
+                let front = vec3();
+                front[0] = Math.cos(yaw * Math.PI / 180) * Math.cos(pitch * Math.PI / 180);
+                front[1] = Math.sin(pitch * Math.PI / 180);
+                front[2] = Math.sin(yaw * Math.PI / 180) * Math.cos(pitch * Math.PI / 180);
+                cameraFront = normalize(front);
+            }
+        });
+
+        function drawScene(viewMat, projMat, isFBO) {
+            gl.uniformMatrix4fv(gl.getUniformLocation(program, "mvpMatrix"), false, flatten(mult(projMat, viewMat)));
+            gl.uniform1i(gl.getUniformLocation(program, "uIsFBO"), isFBO ? 1 : 0);
+            gl.uniform1i(gl.getUniformLocation(program, "uUseTexture"), 0);
+            gl.drawArrays(gl.TRIANGLES, 0, 30);
+            gl.uniform1i(gl.getUniformLocation(program, "uUseTexture"), 1);
+            gl.bindTexture(gl.TEXTURE_2D, stoneTex);
+            gl.drawArrays(gl.TRIANGLES, 30, 72);
+        }
+
+        let lastTime = performance.now();
+        function render() {
+            let dt = Math.min((performance.now() - lastTime) / 1000.0, 0.1);
+            lastTime = performance.now();
+            let vel = 5.0 * dt;
+
+            let f = normalize(vec3(cameraFront[0], 0, cameraFront[2]));
+            let r = normalize(cross(f, cameraUp));
+
+            let moveDir = vec3(0, 0, 0);
+            if (keys['w']) moveDir = add(moveDir, f);
+            if (keys['s']) moveDir = subtract(moveDir, f);
+            if (keys['d']) moveDir = add(moveDir, r);
+            if (keys['a']) moveDir = subtract(moveDir, r);
+            if (keys['e']) moveDir = add(moveDir, cameraUp);
+            if (keys['q']) moveDir = subtract(moveDir, cameraUp);
+
+            if (length(moveDir) > 0) {
+                let step = scale(vel, normalize(moveDir));
+                let nextX = cameraPos[0] + step[0], nextY = cameraPos[1] + step[1], nextZ = cameraPos[2] + step[2];
+                if (!isColliding(nextX, cameraPos[1], cameraPos[2])) cameraPos[0] = nextX;
+                if (!isColliding(cameraPos[0], nextY, cameraPos[2])) cameraPos[1] = nextY;
+                if (!isColliding(cameraPos[0], cameraPos[1], nextZ)) cameraPos[2] = nextZ;
+            }
+
+            let projection = perspective(45, canvas.width / canvas.height, 0.1, 100);
+
+            // FBO Rendering
+            let mirPos = vec3(0.1, 0.5, 0);
+            let mirFront = vec3(-cameraFront[0], cameraFront[1], cameraFront[2]);
+            let mirView = lookAt(mirPos, add(mirPos, mirFront), cameraUp);
+
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fboA.fb);
+            gl.viewport(0, 0, 1024, 1024);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            drawScene(mirView, projection, false);
+
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fboB.fb);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            drawScene(mirView, projection, false);
+
+            // Scene Rendering
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.viewport(0, 0, canvas.width, canvas.height);
+            gl.clearColor(0.1, 0.1, 0.1, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            let normalView = lookAt(cameraPos, add(cameraPos, cameraFront), cameraUp);
+            drawScene(normalView, projection, false);
+
+            // Final FBO Overlay
+            gl.uniformMatrix4fv(gl.getUniformLocation(program, "mvpMatrix"), false, flatten(mult(projection, normalView)));
+            gl.uniform1i(gl.getUniformLocation(program, "uIsFBO"), 1);
+            gl.uniform1i(gl.getUniformLocation(program, "uUseTexture"), 1);
+            gl.bindTexture(gl.TEXTURE_2D, fboA.tex); gl.drawArrays(gl.TRIANGLES, 102, 6);
+            gl.bindTexture(gl.TEXTURE_2D, fboB.tex); gl.drawArrays(gl.TRIANGLES, 108, 6);
+
+            requestAnimationFrame(render);
+        }
+        render();
+    </script>
+</body>
+
+</html>
