@@ -211,8 +211,19 @@
             let projection = perspective(45, canvas.width / canvas.height, 0.1, 100);
 
             // FBO Rendering
-            let mirPos = vec3(0.1, 0.5, 0);
+            // 1. Posição fixa do portal (pode ajustar se quiser)
+            // 1. Defina a posição do plano do espelho (Ex: X = 0.01)
+            let mirrorX = 0.01;
+
+            // 2. mirPos: A posição da câmera refletida. 
+            // Se você está a +6 de distância, a câmera refletida deve estar a -6.
+            let mirPos = vec3(0, cameraPos[1], cameraPos[2]);
+
+            // 3. mirFront: A direção também deve ser refletida.
+            // Invertemos o eixo X da direção para onde você está olhando.
             let mirFront = vec3(-cameraFront[0], cameraFront[1], cameraFront[2]);
+
+            // 4. mirView: Agora a câmera "dentro" do espelho se move junto com você.
             let mirView = lookAt(mirPos, add(mirPos, mirFront), cameraUp);
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, fboA.fb);
